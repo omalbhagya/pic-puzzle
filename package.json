@@ -1,0 +1,10 @@
+{
+  "name": "pic-puzzle",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pic Puzzle: 100-level picture puzzle with a shared leaderboard on Netlify.",
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}
