@@ -101,6 +101,20 @@ h1{font:700 1.9rem/1 var(--display);margin:0;color:#fff;text-shadow:0 2px 0 rgba
 .finger{position:absolute;width:26px;height:26px;border-radius:50%;background:rgba(255,90,54,.85);box-shadow:0 0 0 6px rgba(255,90,54,.3);transition:left .7s ease,top .7s ease,transform .15s;z-index:9;pointer-events:none;transform:translate(-50%,-50%)}
 .finger.down{transform:translate(-50%,-50%) scale(.75)}
 .cap{text-align:center;font:600 1.05rem var(--display);min-height:2.6em;color:var(--fg)}
+.hero{display:flex;gap:14px;align-items:center;margin-bottom:14px;padding:12px;border-radius:20px;background:linear-gradient(120deg,#ff7a3d,#ff3d86 55%,#8b4dff);color:#fff;box-shadow:0 8px 22px rgba(139,77,255,.28)}
+.hero canvas{width:96px;height:96px;flex:none;border-radius:14px;border:3px solid #fff;box-shadow:0 4px 10px rgba(0,0,0,.25);background:#fff}
+.herotxt{min-width:0;flex:1;display:flex;flex-direction:column;gap:4px}
+.hello{font:700 1.2rem/1.15 var(--display)}.herosub{font:600 .88rem/1.3 var(--body);opacity:.95}
+.playbig{margin-top:6px;width:100%;font-size:1.2rem;padding:14px 16px;background:#fff!important;color:#d4246a!important;box-shadow:0 5px 0 rgba(0,0,0,.18);animation:pulse 1.8s ease-in-out infinite}
+.playbar{position:fixed;left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:30;font-size:1.1rem;padding:14px;box-shadow:0 8px 22px rgba(0,0,0,.35)}
+.playbar[hidden]{display:none!important}
+@keyframes pulse{50%{transform:scale(1.03)}}
+.card.next{animation:glow 1.6s ease-in-out infinite}
+.card .nexttag{position:absolute;right:5px;top:5px;background:#ff3d86;color:#fff;font:700 .68rem/1 var(--display);padding:4px 8px;border-radius:999px;letter-spacing:.04em}
+@keyframes glow{50%{box-shadow:0 0 0 4px #ff3d86,0 0 18px rgba(255,61,134,.6)}}
+@media (min-width:700px){.playbar{display:none!important}}
+@media (max-width:380px){.hero canvas{width:72px;height:72px}}
+@media (prefers-reduced-motion:reduce){.playbig,.card.next{animation:none}}
 @media (prefers-reduced-motion:reduce){.tile,.tile::after,.card,.finger{transition:none}.tile.hint::after,.tile.pop,#win .badge,#win .star-in{animation:none}}
 @media (max-width:420px){.tab small{display:none}.actions .btn{padding:.6rem .8rem}h1{font-size:1.6rem}}
 </style>
@@ -117,7 +131,8 @@ h1{font:700 1.9rem/1 var(--display);margin:0;color:#fff;text-shadow:0 2px 0 rgba
     </div>
   </header>
   <section id="menu">
-    <button class="btn primary" id="cont" style="width:100%;margin-bottom:12px;font-size:1.05rem"></button>
+    <div class="hero" id="hero"><canvas id="herothumb" width="160" height="160" aria-hidden="true"></canvas><div class="herotxt"><div class="hello" id="hello"></div><div class="herosub" id="herosub"></div><button class="btn primary playbig" id="cont"></button></div></div>
+    <button class="playbar btn primary" id="playbar" hidden></button>
     <div class="tabs" id="tabs" role="tablist"></div>
     <p class="tierinfo" id="tierinfo" style="margin:12px 0"></p>
     <div class="levels" id="levels"></div>
@@ -820,7 +835,15 @@ let tier=0,cur=0;
 const tierOf=L=>Math.floor(L/PER);
 function updChip(){const p=P();$('chipav').style.background=colOf(p);$('chipav').innerHTML=initial(p);$('chipname').textContent=p.name;$('total').textContent='★ '+totalStars(p)+' / 300'}
 function renderMenu(){
-  updChip();const p=P();const nx=nextLevel();$('cont').textContent=(p.stars[nx]>0?'Replay':'Continue')+': Level '+(nx+1)+' · '+levelName(nx);$('cont').onclick=()=>{SFX.click();startLevel(nx)};
+  updChip();const p=P();const nx=nextLevel();
+  const fresh=totalStars(p)===0,go=()=>{SFX.click();startLevel(nx)};
+  $('hello').textContent=fresh?'Welcome, '+p.name+'!':'Welcome back, '+p.name+'!';
+  $('herosub').textContent=fresh?'Pick the pictures, swap the pieces.':'Next up: Level '+(nx+1)+' · '+levelName(nx);
+  $('cont').textContent=fresh?'▶ Start Level 1':(p.stars[nx]>0?'▶ Replay Level '+(nx+1):'▶ Continue Level '+(nx+1));
+  $('playbar').textContent=$('cont').textContent;$('cont').onclick=go;$('playbar').onclick=go;
+  {const c=$('herothumb').getContext('2d');c.clearRect(0,0,160,160);c.drawImage(pic(nx).cv,0,0,160,160)}
+  if(!window.heroObs&&'IntersectionObserver' in window){window.heroObs=new IntersectionObserver(e=>{window.heroSeen=e[0].isIntersecting;$('playbar').hidden=window.heroSeen||$('menu').hidden},{threshold:.2});window.heroObs.observe($('hero'))}
+  $('playbar').hidden=$('menu').hidden||window.heroSeen!==false;
   $('menu').style.setProperty('--tc','var(--t'+tier+')');
   const tabs=$('tabs');tabs.innerHTML='';
   TIERS.forEach((T,i)=>{
@@ -838,6 +861,7 @@ function renderMenu(){
     const n=document.createElement('span');n.className='num';n.textContent=k+1;th.appendChild(n);
     const st=document.createElement('div');st.className='st';st.innerHTML=starStr(p.stars[k]||0);
     const lk=isUnlocked(k);if(!lk){b.classList.add('locked');b.disabled=true;b.setAttribute('aria-label','Level '+(k+1)+', locked');const l=document.createElement('span');l.className='lock';l.textContent='Locked';th.appendChild(l)}
+    if(lk&&k===nx){b.classList.add('next');const nt=document.createElement('span');nt.className='nexttag';nt.textContent=p.stars[k]>0?'Replay':'Next';th.appendChild(nt)}
     const nm=document.createElement('div');nm.className='pn';nm.textContent=levelName(k);
     b.append(th,nm,st);if(lk)b.onclick=()=>{SFX.click();startLevel(k)};box.appendChild(b);
   }
@@ -856,7 +880,7 @@ function startLevel(L){
   if(!P().named){askName();return}
   if(!isUnlocked(L))return;
   cur=L;tier=tierOf(L);N=TIERS[tier].n;
-  $('menu').hidden=true;$('play').hidden=false;$('play').style.setProperty('--tc','var(--t'+tier+')');
+  $('menu').hidden=true;$('playbar').hidden=true;$('play').hidden=false;$('play').style.setProperty('--tc','var(--t'+tier+')');
   $('ptitle').innerHTML=`Level ${L+1}<small>${esc(levelName(L))} · ${esc(levelPlace(L))} · ${N*N} pieces</small>`;
   $('prev').disabled=L===0;$('next').disabled=L===99||!isUnlocked(L+1);
   newShuffle();window.scrollTo(0,0);
@@ -964,7 +988,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.hidden)closeModal()})
 /* Animated how-to demo: a finger plays a 3x3 puzzle by itself */
 function openHow(){
   ac();SFX.click();
-  openModal(`<h2>How to play</h2><div class="demo" id="demo"></div><div class="cap" id="cap">&nbsp;</div><p class="note">Fewer moves earn more stars, up to 3 per level. Hint highlights a piece that is out of place. Hold Peek to see the finished picture.</p><div class="row"><button class="btn primary" id="x">Got it, let's play</button></div>`,()=>{$('x').onclick=closeModal;runDemo()});
+  openModal(`<h2>How to play</h2><div class="demo" id="demo"></div><div class="cap" id="cap">&nbsp;</div><p class="note">Fewer moves earn more stars, up to 3 per level. Hint highlights a piece that is out of place. Hold Peek to see the finished picture.</p><div class="row"><button class="btn primary" id="x">Start playing</button></div>`,()=>{$('x').onclick=()=>{const go=!$('menu').hidden;closeModal();if(go&&P().named)startLevel(nextLevel())};runDemo()});
   store.seenDemo=true;persist();
 }
 async function runDemo(){
