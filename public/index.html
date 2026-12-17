@@ -1,7 +1,4 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Pic Puzzle 100</title>
-<meta name="description" content="A colorful jigsaw puzzle game with 100 levels of cartoon animals, sea life, vehicles, dinosaurs, space, treats and famous places. Each picture is cut into 4, 9, 16 or 25 interlocking jigsaw pieces that you drag or tap to swap into place. Has an animated how-to demo, sound effects, confetti and cheers when you win, player profiles that track stars and best times, an optional leaderboard and a privacy statement. Similar to a jigsaw puzzle.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@500;700;800&display=swap">
 <style>
@@ -51,8 +48,8 @@ h1{font:700 1.9rem/1 var(--display);margin:0;color:#fff;text-shadow:0 2px 0 rgba
 .stats span{background:var(--surface);border-radius:12px;padding:6px 10px;box-shadow:inset 0 0 0 1.5px var(--line);display:flex;flex-direction:column;align-items:center}
 .stats b{color:var(--tc);font:700 1.2rem/1.15 var(--display)}
 .boardwrap{position:relative;width:min(100%,560px,max(260px,calc(100dvh - 330px)));margin:0 auto}
-#board{position:relative;width:100%;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--line);box-shadow:0 0 0 5px var(--tc),var(--shadow);touch-action:none;user-select:none;-webkit-user-select:none}
-.tile{position:absolute;pointer-events:none;transition:left .2s ease,top .2s ease;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.3))}
+#board{position:relative;width:100%;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--line);box-shadow:0 0 0 5px var(--tc),var(--shadow),inset 0 6px 16px rgba(30,0,60,.28);touch-action:none;user-select:none;-webkit-user-select:none}
+.tile{position:absolute;pointer-events:none;transition:left .2s ease,top .2s ease;filter:drop-shadow(0 3px 2.5px rgba(30,0,60,.4))}
 .tile.ok{filter:drop-shadow(0 0 3px var(--ok)) drop-shadow(0 0 1px var(--ok))}
 .tile.sel{filter:drop-shadow(0 0 5px var(--accent)) drop-shadow(0 0 2px var(--accent));z-index:3}
 .tile.hint{animation:hintp .5s ease-in-out 3 alternate;z-index:3}
@@ -107,7 +104,6 @@ h1{font:700 1.9rem/1 var(--display);margin:0;color:#fff;text-shadow:0 2px 0 rgba
 @media (prefers-reduced-motion:reduce){.tile,.tile::after,.card,.finger{transition:none}.tile.hint::after,.tile.pop,#win .badge,#win .star-in{animation:none}}
 @media (max-width:420px){.tab small{display:none}.actions .btn{padding:.6rem .8rem}h1{font-size:1.6rem}}
 </style>
-</head><body>
 <canvas id="fx"></canvas>
 <div class="app">
   <header class="top">
@@ -142,9 +138,14 @@ h1{font:700 1.9rem/1 var(--display);margin:0;color:#fff;text-shadow:0 2px 0 rgba
 const S=600;
 function R(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 function grad(c,y0,y1,stops){const g=c.createLinearGradient(0,y0,0,y1);stops.forEach((s,i)=>g.addColorStop(i/(stops.length-1),s));return g}
-const px=(c,col,pts)=>{c.fillStyle=col;c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.closePath();c.fill()};
-const rc=(c,col,x,y,w,h)=>{c.fillStyle=col;c.fillRect(x,y,w,h)};
-const el=(c,col,x,y,rx,ry,a0,a1)=>{c.fillStyle=col;c.beginPath();c.ellipse(x,y,rx,ry,0,a0||0,a1==null?Math.PI*2:a1);c.fill()};
+const _hx=s=>{const m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);if(!m)return null;let h=m[1];if(h.length===3)h=h.split('').map(x=>x+x).join('');return[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4),16)]};
+const _mix=(a,b,t)=>a.map((v,i)=>Math.round(v+(b[i]-v)*t));
+const _css=a=>`rgb(${a[0]},${a[1]},${a[2]})`;
+function lin(c,col,x0,y0,x1,y1,k){const a=_hx(col);if(!a)return col;const g=c.createLinearGradient(x0,y0,x1,y1);g.addColorStop(0,_css(_mix(a,[255,255,255],.3*(k||1))));g.addColorStop(.5,col);g.addColorStop(1,_css(_mix(a,[20,0,60],.26*(k||1))));return g}
+function rad(c,col,cx,cy,rx,ry){const a=_hx(col);if(!a)return col;const Rr=Math.max(rx,ry);const g=c.createRadialGradient(cx-rx*.35,cy-ry*.42,Rr*.04,cx,cy,Rr*1.08);g.addColorStop(0,_css(_mix(a,[255,255,255],.6)));g.addColorStop(.3,_css(_mix(a,[255,255,255],.16)));g.addColorStop(.75,col);g.addColorStop(1,_css(_mix(a,[20,0,60],.34)));return g}
+const px=(c,col,pts)=>{const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);c.fillStyle=lin(c,col,Math.min(...xs),Math.min(...ys),Math.max(...xs)*.6+Math.min(...xs)*.4,Math.max(...ys));c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.closePath();c.fill()};
+const rc=(c,col,x,y,w,h)=>{c.fillStyle=h>14||w>14?lin(c,col,x,y,x+w*.5,y+h,.8):col;c.fillRect(x,y,w,h)};
+const el=(c,col,x,y,rx,ry,a0,a1)=>{c.fillStyle=(rx>14&&ry>14)?rad(c,col,x,y,rx,ry):col;c.beginPath();c.ellipse(x,y,rx,ry,0,a0||0,a1==null?Math.PI*2:a1);c.fill()};
 const ln=(c,col,w,pts)=>{c.strokeStyle=col;c.lineWidth=w;c.lineCap='round';c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.stroke()};
 const gnd=(c,y,c1,c2)=>{c.fillStyle=grad(c,y,S,[c1,c2]);c.fillRect(0,y,S,S-y)};
 function ridge(c,r,y,amp,color){c.fillStyle=color;c.beginPath();c.moveTo(0,S);const p1=r()*6,p2=r()*6,f1=.005+r()*.006,f2=.02+r()*.02;for(let x=0;x<=S;x+=8)c.lineTo(x,y+Math.sin(x*f1+p1)*amp+Math.sin(x*f2+p2)*amp*.35);c.lineTo(S,S);c.closePath();c.fill()}
@@ -372,9 +373,10 @@ function drawPicture(c,k,v){
 }
 /* ---------- Kid-style cartoon helpers ---------- */
 const INK='#35243a';
-function E(c,f,x,y,rx,ry,rot,lw){c.save();c.translate(x,y);c.rotate(rot||0);c.beginPath();c.ellipse(0,0,rx,ry,0,0,7);c.fillStyle=f;c.fill();if(lw!==0){c.lineWidth=lw||6;c.strokeStyle=INK;c.stroke()}c.restore()}
-function PG(c,f,pts,lw){c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.closePath();c.fillStyle=f;c.fill();if(lw!==0){c.lineWidth=lw||6;c.lineJoin='round';c.strokeStyle=INK;c.stroke()}}
-function RR(c,f,x,y,w,h,rad,lw){c.beginPath();c.roundRect(x,y,w,h,rad);c.fillStyle=f;c.fill();if(lw!==0){c.lineWidth=lw||6;c.strokeStyle=INK;c.stroke()}}
+function sh1(c,on){if(on){c.shadowColor='rgba(40,10,70,.3)';c.shadowBlur=14;c.shadowOffsetY=8}else{c.shadowColor='transparent';c.shadowBlur=0;c.shadowOffsetY=0}}
+function E(c,f,x,y,rx,ry,rot,lw){c.save();c.translate(x,y);c.rotate(rot||0);c.beginPath();c.ellipse(0,0,rx,ry,0,0,7);sh1(c,lw!==0&&Math.min(rx,ry)>22);c.fillStyle=rad(c,f,0,0,rx,ry);c.fill();sh1(c,false);if(lw!==0){c.lineWidth=lw||6;c.strokeStyle=INK;c.stroke()}c.restore()}
+function PG(c,f,pts,lw){c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.closePath();const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys);sh1(c,lw!==0&&(x1-x0)>70&&(y1-y0)>50);c.fillStyle=lin(c,f,x0,y0,x0+(x1-x0)*.6,y1);c.fill();sh1(c,false);if(lw!==0){c.lineWidth=lw||6;c.lineJoin='round';c.strokeStyle=INK;c.stroke()}}
+function RR(c,f,x,y,w,h,rad_,lw){c.beginPath();c.roundRect(x,y,w,h,rad_);sh1(c,lw!==0&&h>46&&w>46);c.fillStyle=lin(c,f,x,y,x+w*.35,y+h);c.fill();sh1(c,false);if(lw!==0){c.lineWidth=lw||6;c.strokeStyle=INK;c.stroke()}}
 function ST(c,col,w,pts){c.strokeStyle=col;c.lineWidth=w;c.lineCap='round';c.lineJoin='round';c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.stroke()}
 function QC(c,col,w,x0,y0,cx,cy,x1,y1){c.strokeStyle=col;c.lineWidth=w;c.lineCap='round';c.beginPath();c.moveTo(x0,y0);c.quadraticCurveTo(cx,cy,x1,y1);c.stroke()}
 function eye(c,x,y,R,dx,dy){E(c,'#fff',x,y,R,R*1.05,0,4);E(c,INK,x+(dx||0),y+(dy||0),R*.58,R*.64,0,0);E(c,'#fff',x+(dx||0)-R*.2,y+(dy||0)-R*.24,R*.22,R*.22,0,0)}
@@ -382,10 +384,13 @@ function eyes(c,x,y,gap,R,dx,dy){eye(c,x-gap,y,R,dx,dy);eye(c,x+gap,y,R,dx,dy)}
 function smile(c,x,y,w){c.strokeStyle=INK;c.lineWidth=6;c.lineCap='round';c.beginPath();c.arc(x,y,w,.12*Math.PI,.88*Math.PI);c.stroke()}
 function mouth(c,x,y){c.strokeStyle=INK;c.lineWidth=5;c.lineCap='round';c.beginPath();c.arc(x-14,y,14,0,Math.PI);c.stroke();c.beginPath();c.arc(x+14,y,14,0,Math.PI);c.stroke()}
 function cheeks(c,x,y,gap,R){E(c,'rgba(255,80,120,.4)',x-gap,y,R,R*.7,0,0);E(c,'rgba(255,80,120,.4)',x+gap,y,R,R*.7,0,0)}
+function spark(c,x,y,s,col){c.beginPath();c.moveTo(x,y-s);c.quadraticCurveTo(x,y,x+s,y);c.quadraticCurveTo(x,y,x,y+s);c.quadraticCurveTo(x,y,x-s,y);c.quadraticCurveTo(x,y,x,y-s);c.fillStyle=col||'rgba(255,255,255,.95)';c.fill()}
 function kbg(c,r,h,ground){
-  const g=c.createRadialGradient(300,250,30,300,300,470);g.addColorStop(0,`hsl(${h},95%,90%)`);g.addColorStop(1,`hsl(${h+25},85%,66%)`);c.fillStyle=g;c.fillRect(0,0,S,S);
-  for(let i=0;i<16;i++){c.fillStyle=`hsla(${h+60},100%,97%,${.18+r()*.25})`;c.beginPath();c.arc(r()*S,r()*S,10+r()*38,0,7);c.fill()}
-  if(ground){c.fillStyle=ground;c.beginPath();c.ellipse(300,640,420,150,0,0,7);c.fill()}
+  const g=c.createRadialGradient(300,250,20,300,300,480);g.addColorStop(0,`hsl(${h},100%,93%)`);g.addColorStop(.55,`hsl(${h+14},96%,76%)`);g.addColorStop(1,`hsl(${h+42},92%,58%)`);c.fillStyle=g;c.fillRect(0,0,S,S);
+  c.save();c.translate(300,300);for(let k=0;k<16;k++){c.rotate(Math.PI/8);if(k%2){c.fillStyle='rgba(255,255,255,.15)';c.beginPath();c.moveTo(0,0);c.lineTo(760,-140);c.lineTo(760,140);c.closePath();c.fill()}}c.restore();
+  for(let i=0;i<16;i++){c.fillStyle=`hsla(${h+40+r()*200},100%,${70+r()*18}%,${.3+r()*.3})`;c.beginPath();c.arc(r()*S,r()*S,8+r()*34,0,7);c.fill()}
+  for(let i=0;i<9;i++)spark(c,20+r()*560,20+r()*560,8+r()*16);
+  if(ground){c.fillStyle=ground;c.beginPath();c.ellipse(300,640,420,150,0,0,7);c.fill();c.fillStyle='rgba(255,255,255,.22)';c.beginPath();c.ellipse(300,610,380,60,0,Math.PI,0);c.fill()}
 }
 const rr=(a)=>a;
 
@@ -759,10 +764,15 @@ const PER=25,cache={},photos={};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const colOf=p=>/^#[0-9a-f]{6}$/i.test(p.color||'')?p.color:AVC[0];
 const initial=p=>esc((p.name||'?').trim().charAt(0).toUpperCase()||'?');
+function enhance(c){
+  try{if('filter' in c){const t=document.createElement('canvas');t.width=t.height=S;t.getContext('2d').drawImage(c.canvas,0,0);c.filter='saturate(1.25) contrast(1.05)';c.drawImage(t,0,0);c.filter='none'}}catch(e){}
+  const g=c.createRadialGradient(170,110,10,170,110,560);g.addColorStop(0,'rgba(255,255,255,.2)');g.addColorStop(1,'rgba(255,255,255,0)');c.fillStyle=g;c.fillRect(0,0,S,S);
+  const v=c.createRadialGradient(300,300,260,300,300,430);v.addColorStop(0,'rgba(40,0,70,0)');v.addColorStop(1,'rgba(40,0,70,.16)');c.fillStyle=v;c.fillRect(0,0,S,S);
+}
 function pic(L){
   if(cache[L])return cache[L];
   const cv=document.createElement('canvas');cv.width=cv.height=S;const c=cv.getContext('2d');
-  if(L>=75&&photos[L-75]){const im=photos[L-75],sc=Math.max(S/im.naturalWidth,S/im.naturalHeight),w=im.naturalWidth*sc,h=im.naturalHeight*sc;c.drawImage(im,(S-w)/2,(S-h)/2,w,h)}else drawLevel(c,L);
+  if(L>=75&&photos[L-75]){const im=photos[L-75],sc=Math.max(S/im.naturalWidth,S/im.naturalHeight),w=im.naturalWidth*sc,h=im.naturalHeight*sc;c.drawImage(im,(S-w)/2,(S-h)/2,w,h)}else{drawLevel(c,L);enhance(c)}
   return cache[L]={cv,url:cv.toDataURL('image/jpeg',.88)};
 }
 const starStr=n=>'<span>'+'★'.repeat(n)+'<s>'+'★'.repeat(3-n)+'</s></span>';
@@ -788,9 +798,12 @@ function paintPiece(t,N,w,src,final){
   t.width=t.height=Math.round(sz*dpr);t.style.width=t.style.height=sz+'px';
   const x=t.getContext('2d');x.setTransform(t.width/sz,0,0,t.width/sz,0,0);
   jPath(x,m,z,t._s);x.save();x.clip();
-  const col=t._p%N,row=Math.floor(t._p/N);x.drawImage(src,m-col*z,m-row*z,w,w);x.restore();
-  if(!final){x.lineJoin='round';jPath(x,m,z,t._s);x.lineWidth=Math.max(1.6,z*.026);x.strokeStyle='rgba(30,20,40,.55)';x.stroke();
-    x.save();x.clip();x.lineWidth=Math.max(2,z*.06);x.strokeStyle='rgba(255,255,255,.32)';x.stroke();x.restore()}
+  const col=t._p%N,row=Math.floor(t._p/N);x.drawImage(src,m-col*z,m-row*z,w,w);
+  if(!final){const gg=x.createLinearGradient(m,m,m+z,m+z);gg.addColorStop(0,'rgba(255,255,255,.22)');gg.addColorStop(.45,'rgba(255,255,255,0)');gg.addColorStop(1,'rgba(20,0,50,.22)');x.fillStyle=gg;x.fillRect(0,0,sz,sz)}
+  x.restore();
+  if(!final){x.lineJoin='round';const bw=Math.max(2,z*.05);
+    x.save();jPath(x,m,z,t._s);x.clip();x.lineWidth=bw*2;x.save();x.translate(bw*.45,bw*.45);jPath(x,m,z,t._s);x.strokeStyle='rgba(255,255,255,.55)';x.stroke();x.restore();x.save();x.translate(-bw*.45,-bw*.45);jPath(x,m,z,t._s);x.strokeStyle='rgba(30,0,60,.38)';x.stroke();x.restore();x.restore();
+    jPath(x,m,z,t._s);x.lineWidth=Math.max(1.6,z*.024);x.strokeStyle='rgba(30,20,40,.6)';x.stroke()}
   t._w=w;t._final=!!final;
 }
 function makePieces(box,N,src){
@@ -1075,5 +1088,3 @@ window.onCloudReady=()=>{if(!P().named){const id=Object.keys(store.players).find
 loadPhotos();renderMenu();initCloud();
 if(!P().named)askName();else{if(!store.seenDemo)setTimeout(openHow,500);pushApi()}
 </script>
-
-</body></html>
