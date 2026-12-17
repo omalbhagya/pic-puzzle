@@ -43,3 +43,7 @@ Scores are reported by the player's browser, so the function only checks that th
 - Free Netlify plan: 300 credits per month; if they run out, the site pauses until the next month.
 - Pictures are illustrations drawn in code (no image files), so there is nothing to host or license.
 - Jigsaw piece shapes are random on every shuffle and interlock exactly when the picture is solved.
+
+## Deploys
+
+Pushes to `main` deploy automatically on Netlify.
