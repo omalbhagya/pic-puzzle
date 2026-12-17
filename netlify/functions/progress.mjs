@@ -2,12 +2,28 @@ import { getStore } from "@netlify/blobs";
 
 // Player-code progress backup for Pic Puzzle. One small JSON record per player code in Netlify Blobs.
 // The code is never stored: records are keyed by a salted SHA-256 hash of it.
-const CODE = /^[A-Z]{3,8}-[A-Z]{3,8}-[A-Z]{3,8}-[0-9]{4}$/;
+// Player code = nickname + 4 digits, for example SAM-4821.
+const CODE = /^[\p{L}\p{N}]{2,18}-[0-9]{4}$/u;
+const RL_MAX = 15, RL_WINDOW = 15 * 60 * 1000; // 15 wrong tries per name, then a 15 minute pause
 const ID = /^[a-z0-9]{6,40}$/;
 const KEY = /^[a-f0-9]{16,64}$/;
 const NAME = /^[\p{L}\p{N} ._-]{2,16}$/u;
 const COLOR = /^#[0-9a-f]{6}$/i;
 const MAX_BODY = 8000;
+
+const rlKey = async (code) => "rl-" + (await sha256("pic-puzzle-rl:" + code.split("-")[0]));
+async function isLocked(store, code) {
+  const r = await store.get(await rlKey(code), { type: "json" });
+  return !!r && r.n >= RL_MAX && Date.now() - r.t < RL_WINDOW;
+}
+async function addFail(store, code) {
+  const k = await rlKey(code), now = Date.now();
+  let r = await store.get(k, { type: "json" });
+  if (!r || now - r.t >= RL_WINDOW) r = { n: 0, t: now };
+  r.n += 1;
+  await store.setJSON(k, r);
+}
+async function clearFails(store, code) { await store.delete(await rlKey(code)); }
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -39,8 +55,8 @@ function clean(d) {
     best[n] = { t, m };
   }
   const out = { name, color: d.color, stars, best, lb: d.lb !== false };
-  if (d.lbId !== undefined) { if (!ID.test(d.lbId || "")) return null; out.lbId = d.lbId; }
-  if (d.lbKey !== undefined) { if (!KEY.test(d.lbKey || "")) return null; out.lbKey = d.lbKey; }
+  if (!ID.test(d.lbId || "") || !KEY.test(d.lbKey || "")) return null;
+  out.lbId = d.lbId; out.lbKey = d.lbKey;
   return out;
 }
 
@@ -51,7 +67,7 @@ export default async (req) => {
     if (text.length > MAX_BODY) return json({ error: "too large" }, 413);
     let b;
     try { b = JSON.parse(text); } catch { return json({ error: "bad json" }, 400); }
-    const code = typeof b.code === "string" ? b.code : "";
+    const code = typeof b.code === "string" ? b.code.toUpperCase() : "";
     if (!CODE.test(code)) return json({ error: "invalid code" }, 400);
 
     const store = getStore({ name: "progress", consistency: "strong" });
@@ -59,17 +75,31 @@ export default async (req) => {
     const old = await store.get(key, { type: "json" });
 
     if (b.op === "load") {
-      return old ? json({ data: old.data }) : json({ error: "not found" }, 404);
+      if (await isLocked(store, code)) return json({ error: "too many tries" }, 429);
+      if (!old) { await addFail(store, code); return json({ error: "not found" }, 404); }
+      await clearFails(store, code);
+      return json({ data: old.data });
     }
 
     if (b.op === "delete") {
-      if (old) await store.delete(key);
+      if (await isLocked(store, code)) return json({ error: "too many tries" }, 429);
+      if (old) {
+        if (!KEY.test(b.key || "") || old.keyHash !== (await sha256(b.key))) { await addFail(store, code); return json({ error: "not yours" }, 403); }
+        await store.delete(key);
+      }
       return json({ ok: true });
     }
 
     if (b.op === "save") {
       const d = clean(b.data);
       if (!d) return json({ error: "invalid progress" }, 400);
+      const keyHash = await sha256(d.lbKey);
+      if (old && old.keyHash !== keyHash) {
+        // Someone else already owns this code. The game picks new digits, or this is a guess.
+        if (await isLocked(store, code)) return json({ error: "too many tries" }, 429);
+        await addFail(store, code);
+        return json({ error: "code taken" }, 409);
+      }
       if (old && old.data) {
         // Never lose progress: keep the better result per level.
         for (const [k, v] of Object.entries(old.data.stars || {})) if (v > (d.stars[k] || 0)) d.stars[k] = v;
@@ -77,7 +107,7 @@ export default async (req) => {
         if (old.data.lbId && !d.lbId) d.lbId = old.data.lbId;
         if (old.data.lbKey && !d.lbKey) d.lbKey = old.data.lbKey;
       }
-      await store.setJSON(key, { data: d, updated: Date.now() });
+      await store.setJSON(key, { data: d, keyHash, updated: Date.now() });
       return json({ data: d });
     }
 

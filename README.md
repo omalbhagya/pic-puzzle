@@ -46,10 +46,11 @@ Scores are reported by the player's browser, so the function only checks that th
 
 ## Player codes (continue on another device)
 
-Each player gets a code like `PANDA-MANGO-KITE-4821` when they pick a name. Progress (nickname, colour, stars, best times) is backed up online under that code by `netlify/functions/progress.mjs` (Netlify Blobs, path `/api/progress`). On a new device the player taps "I already have a player code" and types it.
+Each player gets a code made of their nickname and 4 digits, for example `SAM-4821`. The game claims the code on the server when the player is created. If another player already has it, new digits are chosen, so a code is unique. Progress (nickname, colour, stars, best times) is backed up under that code by `netlify/functions/progress.mjs` (Netlify Blobs, path `/api/progress`). On a new device the player taps "I already have a player code" and types it. Typing `sam 4821`, `Sam-4821` or `sam4821` all work.
 
 - Backup is on by default and can be switched off per player in Players, which also deletes the online copy.
+- Each code is owned by a random secret held by the player's browser. Only that secret can overwrite or delete the record.
 - Only a salted SHA-256 hash of the code is stored, so a lost code cannot be recovered.
-- Codes have about 34 bits of randomness. That is plenty to stop casual guessing but it is not strong security, so the code only protects game progress. Do not put anything sensitive in this game.
+- A nickname plus 4 digits is easy to guess (9000 possibilities per nickname). To slow guessing, the server allows 15 wrong tries per nickname and then pauses that nickname for 15 minutes. That also means a nuisance user could briefly pause "Sam" for everyone, which is accepted for a kids' game. The code only protects game progress, so never store anything sensitive here.
 - Progress from two devices is merged: the best result per level wins.
 - Moderation: delete any record in the Netlify dashboard under Blobs, store `progress`.

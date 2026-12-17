@@ -811,11 +811,15 @@ async function wipeCloud(){
 }
 /* ---------- Player code: simple cross-device progress backup (Netlify function /api/progress) ---------- */
 const PROG=window.PP_PROGRESS||(API?API.replace(/leaderboard$/,'progress'):'');
-const PW=('TIGER PANDA KOALA ZEBRA LION MONKEY OTTER FOX RABBIT PENGUIN DOLPHIN TURTLE PARROT GIRAFFE ELEPHANT HIPPO CAMEL BEAR WOLF DEER OWL EAGLE FROG GECKO LLAMA SHEEP GOAT HORSE PONY MOUSE BEE ANT SNAIL CRAB SHARK WHALE SQUID SEAL DUCK SWAN ROBIN FINCH CHICK DINO RHINO BISON YAK LEMUR SLOTH KIWI MANGO BANANA APPLE PEACH LEMON MELON GRAPE BERRY CHERRY COCONUT PAPAYA COOKIE CAKE PIZZA CANDY HONEY RED BLUE GREEN GOLD SILVER PINK PURPLE ORANGE YELLOW CORAL MINT PLUM AMBER SUNNY CLOUD RAINBOW STAR MOON COMET ROCKET PLANET WAVE RIVER OCEAN BEACH ISLAND FOREST MEADOW MOUNTAIN VOLCANO LOTUS TULIP DAISY MAPLE BAMBOO BALLOON KITE DRUM FLUTE BELL BOAT TRAIN TRUCK BUS TUKTUK SPARK JELLY PEBBLE BUBBLE MUFFIN PANCAKE NOODLE WAFFLE').split(' ');
-const CODE_RE=/^[A-Z]{3,8}-[A-Z]{3,8}-[A-Z]{3,8}-\d{4}$/;
-const normCode=s=>String(s||'').toUpperCase().replace(/[\s_.]+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'');
-function makeCode(){const r=new Uint32Array(4);crypto.getRandomValues(r);return PW[r[0]%PW.length]+'-'+PW[r[1]%PW.length]+'-'+PW[r[2]%PW.length]+'-'+String(1000+r[3]%9000)}
-function ensureCode(p){if(PROG&&p&&p.named&&!p.code){p.code=makeCode();return true}return false}
+const CODE_RE=/^[\p{L}\p{N}]{2,18}-\d{4}$/u;
+/* typed codes are forgiving: "sam 4821", "Sam-4821" and "sam4821" all mean SAM-4821 */
+function normCode(raw){
+  const t=String(raw||'').toUpperCase().replace(/[\s_.\-]+/g,'');
+  const m=t.match(/^(.+?)(\d{4})$/u);return m?m[1]+'-'+m[2]:'';
+}
+const namePart=n=>{const t=String(n||'').toUpperCase().replace(/[^\p{L}\p{N}]/gu,'').slice(0,16);return t.length>=2?t:'PLAYER'};
+function makeCode(name,extra){const r=new Uint32Array(2);crypto.getRandomValues(r);return namePart(name)+(extra?String.fromCharCode(65+r[1]%26):'')+'-'+String(1000+r[0]%9000)}
+function ensureCode(p){if(PROG&&p&&p.named&&!CODE_RE.test(p.code||'')){const old=p.code;p.code=makeCode(p.name);p._oldCode=old;return true}return false}
 async function progCall(body){
   const r=await fetch(PROG,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
   if(r.status===404)return{missing:true};if(!r.ok)throw new Error('http '+r.status);return r.json();
@@ -829,15 +833,34 @@ function mergeInto(p,d){
   return ch;
 }
 const progSig={};
-async function pushProgress(){
-  if(!PROG)return;let changed=false;
-  for(const id in store.players){
-    const p=store.players[id];if(!p.named||p.sync===false)continue;
-    if(ensureCode(p))changed=true;
+/* Save one player. A code is claimed on the first save; if somebody else already has it, new digits are tried. */
+async function saveOne(id,p){
+  for(let t=0;t<14;t++){
     const data=progData(id,p),sig=JSON.stringify([data.name,data.color,data.stars,data.best,data.lb]);
-    if(progSig[id]===sig)continue;
-    try{const r=await progCall({op:'save',code:p.code,data});progSig[id]=sig;if(r.data&&mergeInto(p,r.data)){changed=true;delete progSig[id]}}catch(e){}
+    if(progSig[id]===sig)return'same';
+    try{
+      const r=await progCall({op:'save',code:p.code,data});
+      if(r.missing)return'err';
+      progSig[id]=sig;return(r.data&&mergeInto(p,r.data))?'merged':'ok';
+    }catch(e){
+      if(String(e.message)==='http 409'){p.code=makeCode(p.name,t>=10);continue}
+      return'err';
+    }
   }
+  return'err';
+}
+let pushBusy=false;
+async function pushProgress(){
+  if(!PROG||pushBusy)return;pushBusy=true;let changed=false;
+  try{
+    for(const id in store.players){
+      const p=store.players[id];if(!p.named||p.sync===false)continue;
+      if(ensureCode(p))changed=true;
+      const before=p.code,r=await saveOne(id,p);
+      if(p.code!==before||r==='merged')changed=true;
+      if(p._oldCode&&r!=='err'){progDelete({code:p._oldCode,key:p.key});delete p._oldCode}
+    }
+  }finally{pushBusy=false}
   if(changed){persist();updChip();if(!$('menu').hidden)renderMenu()}
 }
 let lastPull=0;
@@ -846,12 +869,12 @@ async function pullProgress(){
   if(Date.now()-lastPull<15000)return;lastPull=Date.now();
   try{const r=await progCall({op:'load',code:p.code});if(r.data&&mergeInto(p,r.data)){persist();updChip();if(!$('menu').hidden)renderMenu()}}catch(e){}
 }
-function progDelete(p){if(PROG&&p&&p.code)progCall({op:'delete',code:p.code}).catch(()=>{})}
+function progDelete(p){if(PROG&&p&&p.code&&p.key)progCall({op:'delete',code:p.code,key:p.key}).catch(()=>{})}
 /* Continue on a new device with a code */
 async function restoreFromCode(raw){
   const code=normCode(raw);
-  if(!CODE_RE.test(code))return{err:'That code does not look right. It looks like PANDA-MANGO-KITE-4821.'};
-  let r;try{r=await progCall({op:'load',code})}catch(e){return{err:'Could not reach the game. Check your internet and try again.'}}
+  if(!CODE_RE.test(code))return{err:'That code does not look right. It looks like SAM-4821: the nickname, then 4 digits.'};
+  let r;try{r=await progCall({op:'load',code})}catch(e){return{err:String(e.message)==='http 429'?'Too many wrong tries. Please wait 15 minutes and try again.':'Could not reach the game. Check your internet and try again.'}}
   if(r.missing||!r.data)return{err:'We could not find that code. Check the spelling and try again.'};
   const d=r.data;
   let id=Object.keys(store.players).find(k=>store.players[k].code===code);
@@ -1122,9 +1145,10 @@ function askName(){
     if(!NAME_OK.test(v)){$('nerr').textContent='Please enter 2 to 16 letters or numbers.';SFX.oops();return}
     const p=P();p.name=v;p.named=true;if($('lbc'))p.lb=$('lbc').checked;
     if(cloud.db&&$('lbc'))store.lbPlayer=$('lbc').checked?store.active:'';
-    ensureCode(p);persist();SFX.home();modal.dataset.lock='';closeModal(true);
     const after=()=>{if(!store.seenDemo)setTimeout(openHow,250)};
-    if(PROG&&p.code)setTimeout(()=>showCode(after),200);else after();
+    if(!PROG){persist();SFX.home();modal.dataset.lock='';closeModal(true);after();return}
+    ensureCode(p);persist();$('go').disabled=true;$('go').textContent='Saving…';
+    Promise.race([saveOne(store.active,p),sleep(3000)]).then(()=>{persist();SFX.home();modal.dataset.lock='';closeModal(true);setTimeout(()=>showCode(after),200)});
   };
   if($('havecode'))$('havecode').onclick=()=>askCode(true);
   $('go').onclick=go;$('nn').onkeydown=e=>{if(e.key==='Enter')go()};$('priv').onclick=openPrivacy;
@@ -1134,14 +1158,14 @@ function askName(){
 /* Player code screens */
 function showCode(next){
   const p=P();ensureCode(p);persist();ac();modal.dataset.lock='1';
-  openModal(`<h2>Your player code</h2><p>This code saves your stars. On another phone or computer, tap "I already have a player code" and type it to continue where you stopped.</p><div class="codebox" id="cb">${esc(p.code)}</div><div class="row"><button class="btn" id="cc">Copy code</button><button class="btn primary" id="x">Got it</button></div><p class="note">Write it down or take a photo. Anyone who has the code can open your progress, so only share it with family.</p>`,()=>{
+  openModal(`<h2>Your player code</h2><p>This code saves your stars. On another phone or computer, tap "I already have a player code" and type it to continue where you stopped. It is your name and 4 digits.</p><div class="codebox" id="cb">${esc(p.code)}</div><div class="row"><button class="btn" id="cc">Copy code</button><button class="btn primary" id="x">Got it</button></div><p class="note">Write it down or take a photo. Anyone who has the code can open your progress, so only share it with family.</p>`,()=>{
     $('cc').onclick=()=>copyText(p.code,$('cc'));
     $('x').onclick=()=>{modal.dataset.lock='';closeModal(true);if(next)next()};
   });
 }
 function askCode(fromGate){
   ac();SFX.click();if(fromGate)modal.dataset.lock='1';
-  openModal(`<h2>Continue with a code</h2><p>Type the player code you saved. It looks like PANDA-MANGO-KITE-4821.</p><div class="field"><input id="rc" placeholder="PANDA-MANGO-KITE-4821" aria-label="Player code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn primary" id="rcb">Continue</button></div><p class="note" id="rce" style="color:#d4332a"></p><div class="row"><button class="btn" id="rcx">${fromGate?'Back':'Cancel'}</button></div>`,()=>{
+  openModal(`<h2>Continue with a code</h2><p>Type the player code you saved. It is your nickname and 4 digits, like SAM-4821.</p><div class="field"><input id="rc" placeholder="SAM-4821" aria-label="Player code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn primary" id="rcb">Continue</button></div><p class="note" id="rce" style="color:#d4332a"></p><div class="row"><button class="btn" id="rcx">${fromGate?'Back':'Cancel'}</button></div>`,()=>{
     const go=async()=>{
       $('rce').textContent='';$('rcb').disabled=true;$('rcb').textContent='Checking…';
       const r=await restoreFromCode($('rc').value);
@@ -1208,7 +1232,7 @@ async function openLb(){
 /* Privacy statement */
 function openPrivacy(){
   SFX.click();
-  const bak=PROG?`<h3>Progress backup and player code</h3><ul><li>Each player gets a player code. Their nickname, avatar color, stars and best times are saved online under that code, so they can continue on another device.</li><li>The code is not stored on our side, only a scrambled version of it, so we cannot look up or recover a lost code.</li><li>Anyone who knows a code can open that progress. Keep it private and share it only with family.</li><li>Back-up can be switched off per player in Players, which also deletes the online copy. \"Delete all my data\" below removes it too.</li></ul>`:'';
+  const bak=PROG?`<h3>Progress backup and player code</h3><ul><li>Each player gets a player code. Their nickname, avatar color, stars and best times are saved online under that code, so they can continue on another device.</li><li>A player code is the nickname plus 4 digits, like SAM-4821, and no two players share one. Only a scrambled version of the code is stored, so we cannot look up or recover a lost code.</li><li>Anyone who knows a code can open that progress, so share it only with family. After 15 wrong tries for the same nickname, trying pauses for 15 minutes.</li><li>Back-up can be switched off per player in Players, which also deletes the online copy. \"Delete all my data\" below removes it too.</li></ul>`:'';
   const pub=API?`<h3>Public leaderboard</h3><ul><li>Your player name and star total are sent to this site's leaderboard and shown to everyone who visits, unless you switch it off in Players (or on the welcome screen).</li><li>We store only: player name, avatar color, star total and levels cleared, plus a random secret that lets only you update or remove your own entry.</li><li>Switching it off deletes your entry from the leaderboard.</li></ul>`:(cloud.db?`<h3>If you are signed in to Claude</h3><ul><li>A private copy is saved in this page's data space so your progress follows you between devices. Other players cannot read it.</li><li>The leaderboard is optional. If you switch it on, your nickname and star total are visible to everyone who can open this page.</li></ul>`:'');
   const owner=API?'<li>This site is hosted on Netlify, which keeps ordinary server logs (such as IP address) as any web host does.</li>':'<li>The person who published this page, and the administrators of their organization, may be able to see that you opened it and when.</li>';
   openModal(`<h2>Privacy</h2>
