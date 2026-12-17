@@ -44,6 +44,12 @@ Scores are reported by the player's browser, so the function only checks that th
 - Pictures are illustrations drawn in code (no image files), so there is nothing to host or license.
 - Jigsaw piece shapes are random on every shuffle and interlock exactly when the picture is solved.
 
-## Deploys
+## Player codes (continue on another device)
 
-Pushes to `main` deploy automatically on Netlify.
+Each player gets a code like `PANDA-MANGO-KITE-4821` when they pick a name. Progress (nickname, colour, stars, best times) is backed up online under that code by `netlify/functions/progress.mjs` (Netlify Blobs, path `/api/progress`). On a new device the player taps "I already have a player code" and types it.
+
+- Backup is on by default and can be switched off per player in Players, which also deletes the online copy.
+- Only a salted SHA-256 hash of the code is stored, so a lost code cannot be recovered.
+- Codes have about 34 bits of randomness. That is plenty to stop casual guessing but it is not strong security, so the code only protects game progress. Do not put anything sensitive in this game.
+- Progress from two devices is merged: the best result per level wins.
+- Moderation: delete any record in the Netlify dashboard under Blobs, store `progress`.

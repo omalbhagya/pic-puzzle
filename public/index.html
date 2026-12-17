@@ -87,6 +87,8 @@ h1{font:700 1.9rem/1 var(--display);margin:0;color:#fff;text-shadow:0 2px 0 rgba
 .sheet ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
 .sheet .row{display:flex;gap:8px;flex-wrap:wrap}
 .field{display:flex;gap:8px}
+.codebox{font:700 1.35rem/1.25 var(--display);letter-spacing:.04em;text-align:center;background:var(--bg2);border:2px dashed var(--accent);border-radius:14px;padding:12px 10px;user-select:all;-webkit-user-select:all;word-break:break-word;color:var(--fg)}
+.link{appearance:none;border:0;background:none;color:var(--hint);font:800 .9rem var(--body);text-decoration:underline;cursor:pointer;padding:6px;align-self:center}
 .field input{flex:1;min-width:0;font:700 1rem var(--body);padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--fg)}
 .plist{display:flex;flex-direction:column;gap:8px}
 .prow{display:flex;align-items:center;gap:10px;padding:8px;border-radius:14px;box-shadow:inset 0 0 0 1.5px var(--line);background:var(--bg)}
@@ -756,7 +758,7 @@ const levelsDone=p=>Object.values(p.stars).filter(v=>v>0).length;
 let pushTimer=0;
 function persist(){
   try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}
-  clearTimeout(pushTimer);pushTimer=setTimeout(()=>{pushCloud();pushApi()},1500);
+  clearTimeout(pushTimer);pushTimer=setTimeout(()=>{pushCloud();pushApi();if(typeof pushProgress==='function')pushProgress()},1500);
 }
 
 /* ---------- Public leaderboard service (Netlify function), used when window.PP_API is set ---------- */
@@ -806,6 +808,65 @@ async function wipeCloud(){
   if(!cloud.db)return;
   try{await cloud.db.doc('data/users/'+cloud.uid+'/save').delete()}catch(e){}
   try{await cloud.db.doc('players/'+cloud.uid).delete()}catch(e){}
+}
+/* ---------- Player code: simple cross-device progress backup (Netlify function /api/progress) ---------- */
+const PROG=window.PP_PROGRESS||(API?API.replace(/leaderboard$/,'progress'):'');
+const PW=('TIGER PANDA KOALA ZEBRA LION MONKEY OTTER FOX RABBIT PENGUIN DOLPHIN TURTLE PARROT GIRAFFE ELEPHANT HIPPO CAMEL BEAR WOLF DEER OWL EAGLE FROG GECKO LLAMA SHEEP GOAT HORSE PONY MOUSE BEE ANT SNAIL CRAB SHARK WHALE SQUID SEAL DUCK SWAN ROBIN FINCH CHICK DINO RHINO BISON YAK LEMUR SLOTH KIWI MANGO BANANA APPLE PEACH LEMON MELON GRAPE BERRY CHERRY COCONUT PAPAYA COOKIE CAKE PIZZA CANDY HONEY RED BLUE GREEN GOLD SILVER PINK PURPLE ORANGE YELLOW CORAL MINT PLUM AMBER SUNNY CLOUD RAINBOW STAR MOON COMET ROCKET PLANET WAVE RIVER OCEAN BEACH ISLAND FOREST MEADOW MOUNTAIN VOLCANO LOTUS TULIP DAISY MAPLE BAMBOO BALLOON KITE DRUM FLUTE BELL BOAT TRAIN TRUCK BUS TUKTUK SPARK JELLY PEBBLE BUBBLE MUFFIN PANCAKE NOODLE WAFFLE').split(' ');
+const CODE_RE=/^[A-Z]{3,8}-[A-Z]{3,8}-[A-Z]{3,8}-\d{4}$/;
+const normCode=s=>String(s||'').toUpperCase().replace(/[\s_.]+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'');
+function makeCode(){const r=new Uint32Array(4);crypto.getRandomValues(r);return PW[r[0]%PW.length]+'-'+PW[r[1]%PW.length]+'-'+PW[r[2]%PW.length]+'-'+String(1000+r[3]%9000)}
+function ensureCode(p){if(PROG&&p&&p.named&&!p.code){p.code=makeCode();return true}return false}
+async function progCall(body){
+  const r=await fetch(PROG,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  if(r.status===404)return{missing:true};if(!r.ok)throw new Error('http '+r.status);return r.json();
+}
+const progData=(id,p)=>({name:p.name,color:colOf(p),stars:p.stars,best:p.best,lb:p.lb!==false,lbId:id,lbKey:p.key});
+/* keep the better result per level; returns true when this player gained something */
+function mergeInto(p,d){
+  let ch=false;
+  for(const k in (d.stars||{})){const v=d.stars[k];if(v>(p.stars[k]||0)){p.stars[k]=v;ch=true}}
+  for(const k in (d.best||{})){const b=d.best[k],c=p.best[k];if(b&&(!c||b.t<c.t)){p.best[k]=b;ch=true}}
+  return ch;
+}
+const progSig={};
+async function pushProgress(){
+  if(!PROG)return;let changed=false;
+  for(const id in store.players){
+    const p=store.players[id];if(!p.named||p.sync===false)continue;
+    if(ensureCode(p))changed=true;
+    const data=progData(id,p),sig=JSON.stringify([data.name,data.color,data.stars,data.best,data.lb]);
+    if(progSig[id]===sig)continue;
+    try{const r=await progCall({op:'save',code:p.code,data});progSig[id]=sig;if(r.data&&mergeInto(p,r.data)){changed=true;delete progSig[id]}}catch(e){}
+  }
+  if(changed){persist();updChip();if(!$('menu').hidden)renderMenu()}
+}
+let lastPull=0;
+async function pullProgress(){
+  if(!PROG)return;const p=P();if(!p||!p.named||!p.code||p.sync===false)return;
+  if(Date.now()-lastPull<15000)return;lastPull=Date.now();
+  try{const r=await progCall({op:'load',code:p.code});if(r.data&&mergeInto(p,r.data)){persist();updChip();if(!$('menu').hidden)renderMenu()}}catch(e){}
+}
+function progDelete(p){if(PROG&&p&&p.code)progCall({op:'delete',code:p.code}).catch(()=>{})}
+/* Continue on a new device with a code */
+async function restoreFromCode(raw){
+  const code=normCode(raw);
+  if(!CODE_RE.test(code))return{err:'That code does not look right. It looks like PANDA-MANGO-KITE-4821.'};
+  let r;try{r=await progCall({op:'load',code})}catch(e){return{err:'Could not reach the game. Check your internet and try again.'}}
+  if(r.missing||!r.data)return{err:'We could not find that code. Check the spelling and try again.'};
+  const d=r.data;
+  let id=Object.keys(store.players).find(k=>store.players[k].code===code);
+  if(!id){
+    id=d.lbId&&!store.players[d.lbId]?d.lbId:newPlayer(d.name).id;
+    store.players[id]={name:d.name,named:true,color:d.color,stars:{},best:{},key:d.lbKey||rkey(),lb:d.lb!==false,code};
+  }
+  const p=store.players[id];mergeInto(p,d);
+  for(const k of Object.keys(store.players)){const q=store.players[k];if(k!==id&&!q.named&&!Object.keys(q.stars).length)delete store.players[k]}
+  store.active=id;delete progSig[id];persist();return{ok:true,name:p.name};
+}
+async function copyText(t,btn){
+  try{await navigator.clipboard.writeText(t);if(btn){const o=btn.textContent;btn.textContent='Copied!';setTimeout(()=>{btn.textContent=o},1400)}return}catch(e){}
+  const el=sheet.querySelector('.codebox');if(el){const rg=document.createRange();rg.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(rg)}
+  if(btn)btn.textContent='Select and copy';
 }
 
 /* ---------- Game ---------- */
@@ -1054,17 +1115,44 @@ const NAME_OK=/^[\p{L}\p{N} ._-]{2,16}$/u;
 function askName(){
   ac();modal.dataset.lock='1';
   const shared=API||cloud.db;
-  sheet.innerHTML=`<h2>Welcome to Pic Puzzle</h2><p>Choose a player name to start. Your stars and unlocked levels are saved under this name. Finish each level to unlock the next one.</p><div class="field"><input id="nn" maxlength="16" placeholder="Player name" aria-label="Player name" autocomplete="off"><button class="btn primary" id="go">Start</button></div><p class="note" id="nerr" style="color:#d4332a"></p>${shared?'<label class="check"><input type="checkbox" id="lbc" checked><span>Show my name and stars on the public leaderboard</span></label>':''}<p class="note">Use a nickname, not your full name. 2 to 16 letters, numbers, spaces, dots, dashes or underscores.</p><div class="row"><button class="btn" id="priv">Privacy</button></div>`;
+  sheet.innerHTML=`<h2>Welcome to Pic Puzzle</h2><p>Choose a player name to start. Your stars and unlocked levels are saved under this name. Finish each level to unlock the next one.</p><div class="field"><input id="nn" maxlength="16" placeholder="Player name" aria-label="Player name" autocomplete="off"><button class="btn primary" id="go">Start</button></div><p class="note" id="nerr" style="color:#d4332a"></p>${PROG?'<button class="link" id="havecode">I already have a player code</button>':''}${shared?'<label class="check"><input type="checkbox" id="lbc" checked><span>Show my name and stars on the public leaderboard</span></label>':''}<p class="note">Use a nickname, not your full name. 2 to 16 letters, numbers, spaces, dots, dashes or underscores.</p><div class="row"><button class="btn" id="priv">Privacy</button></div>`;
   modal.hidden=false;
   const go=()=>{
     const v=$('nn').value.trim().replace(/\s+/g,' ');
     if(!NAME_OK.test(v)){$('nerr').textContent='Please enter 2 to 16 letters or numbers.';SFX.oops();return}
     const p=P();p.name=v;p.named=true;if($('lbc'))p.lb=$('lbc').checked;
     if(cloud.db&&$('lbc'))store.lbPlayer=$('lbc').checked?store.active:'';
-    persist();SFX.home();modal.dataset.lock='';closeModal(true);if(!store.seenDemo)setTimeout(openHow,250);
+    ensureCode(p);persist();SFX.home();modal.dataset.lock='';closeModal(true);
+    const after=()=>{if(!store.seenDemo)setTimeout(openHow,250)};
+    if(PROG&&p.code)setTimeout(()=>showCode(after),200);else after();
   };
+  if($('havecode'))$('havecode').onclick=()=>askCode(true);
   $('go').onclick=go;$('nn').onkeydown=e=>{if(e.key==='Enter')go()};$('priv').onclick=openPrivacy;
   setTimeout(()=>{const n=$('nn');if(n)n.focus()},50);
+}
+
+/* Player code screens */
+function showCode(next){
+  const p=P();ensureCode(p);persist();ac();modal.dataset.lock='1';
+  openModal(`<h2>Your player code</h2><p>This code saves your stars. On another phone or computer, tap "I already have a player code" and type it to continue where you stopped.</p><div class="codebox" id="cb">${esc(p.code)}</div><div class="row"><button class="btn" id="cc">Copy code</button><button class="btn primary" id="x">Got it</button></div><p class="note">Write it down or take a photo. Anyone who has the code can open your progress, so only share it with family.</p>`,()=>{
+    $('cc').onclick=()=>copyText(p.code,$('cc'));
+    $('x').onclick=()=>{modal.dataset.lock='';closeModal(true);if(next)next()};
+  });
+}
+function askCode(fromGate){
+  ac();SFX.click();if(fromGate)modal.dataset.lock='1';
+  openModal(`<h2>Continue with a code</h2><p>Type the player code you saved. It looks like PANDA-MANGO-KITE-4821.</p><div class="field"><input id="rc" placeholder="PANDA-MANGO-KITE-4821" aria-label="Player code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn primary" id="rcb">Continue</button></div><p class="note" id="rce" style="color:#d4332a"></p><div class="row"><button class="btn" id="rcx">${fromGate?'Back':'Cancel'}</button></div>`,()=>{
+    const go=async()=>{
+      $('rce').textContent='';$('rcb').disabled=true;$('rcb').textContent='Checking…';
+      const r=await restoreFromCode($('rc').value);
+      if(!$('rc'))return;$('rcb').disabled=false;$('rcb').textContent='Continue';
+      if(r.err){$('rce').textContent=r.err;SFX.oops();return}
+      SFX.win();modal.dataset.lock='';store.seenDemo=true;persist();closeModal(true);updChip();renderMenu();
+    };
+    $('rcb').onclick=go;$('rc').onkeydown=e=>{if(e.key==='Enter')go()};
+    $('rcx').onclick=()=>{if(fromGate)askName();else closeModal()};
+    setTimeout(()=>{const n=$('rc');if(n)n.focus()},50);
+  });
 }
 
 /* Players */
@@ -1077,13 +1165,17 @@ function openPlayers(){
     sheet.innerHTML=`<h2>Players</h2><p>Each player keeps their own stars and best times, so a family or class can share one device.</p><div class="plist">${rows}</div>
     <h3>Add a player</h3><div class="field"><input id="nn" maxlength="16" placeholder="Nickname" aria-label="New player nickname" autocomplete="off"><button class="btn primary" id="add">Add</button></div>
     <h3>${esc(act.name)}</h3><div class="field"><input id="rn" maxlength="16" value="${esc(act.name)}" aria-label="Rename current player" autocomplete="off"><button class="btn" id="ren">Rename</button></div>
+    ${PROG?`<h3>Player code</h3><div class="codebox">${esc((ensureCode(act),act.code)||'')}</div><div class="row"><button class="btn" id="cc">Copy code</button></div><label class="check"><input type="checkbox" id="syc" ${act.sync!==false?'checked':''}><span>Back up my progress online (recommended). Use the code on any device to continue.</span></label><div class="field"><input id="rc" placeholder="Have a code? Type it here" aria-label="Player code to continue with" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn" id="rcb">Continue</button></div><p class="note" id="rce" style="color:#d4332a"></p>`:''}
     ${(API||cloud.db)?`<label class="check"><input type="checkbox" id="lbc" ${lbOn?'checked':''}><span>Show ${esc(act.name)} on the shared leaderboard (nickname and star total only)</span></label>`:`<p class="note">Sign in to Claude to back up progress and join the leaderboard. Stars are saved on this device either way.</p>`}
     <div class="row"><button class="btn" id="priv">Privacy</button>${multi?'<button class="btn danger" id="del">Remove this player</button>':''}<button class="btn primary" id="x">Done</button></div>`;
     sheet.querySelectorAll('[data-play]').forEach(b=>b.onclick=()=>{store.active=b.dataset.play;persist();SFX.click();updChip();render()});
     $('add').onclick=()=>{const v=$('nn').value.trim().replace(/\s+/g,' ');if(!NAME_OK.test(v)){SFX.oops();$('nn').focus();return}const np=newPlayer(v);store.players[np.id]=np.p;store.active=np.id;persist();SFX.home();render()};
     $('ren').onclick=()=>{const v=$('rn').value.trim().replace(/\s+/g,' ');if(!NAME_OK.test(v)){SFX.oops();return}P().name=v;persist();SFX.click();updChip();render()};
     if($('lbc'))$('lbc').onchange=e=>{const p=P();if(cloud.db){store.lbPlayer=e.target.checked?store.active:'';if(!e.target.checked)cloud.db.doc('players/'+cloud.uid).delete().catch(()=>{})}else{p.lb=e.target.checked;if(!p.lb)apiRemove(store.active,p);else delete apiSig[store.active]}persist();SFX.click()};
-    if($('del'))$('del').onclick=()=>{const id=store.active;apiRemove(id,store.players[id]);delete store.players[id];if(store.lbPlayer===id){store.lbPlayer='';if(cloud.db)cloud.db.doc('players/'+cloud.uid).delete().catch(()=>{})}store.active=Object.keys(store.players)[0];persist();SFX.oops();updChip();render()};
+    if($('del'))$('del').onclick=()=>{const id=store.active;apiRemove(id,store.players[id]);progDelete(store.players[id]);delete store.players[id];if(store.lbPlayer===id){store.lbPlayer='';if(cloud.db)cloud.db.doc('players/'+cloud.uid).delete().catch(()=>{})}store.active=Object.keys(store.players)[0];persist();SFX.oops();updChip();render()};
+    if($('cc'))$('cc').onclick=()=>copyText(P().code,$('cc'));
+    if($('syc'))$('syc').onchange=e=>{const p=P();p.sync=e.target.checked;if(!p.sync){progDelete(p);delete progSig[store.active]}else delete progSig[store.active];persist();SFX.click()};
+    if($('rcb')){const go=async()=>{$('rce').textContent='';$('rcb').disabled=true;const r=await restoreFromCode($('rc').value);if(!$('rc'))return;$('rcb').disabled=false;if(r.err){$('rce').textContent=r.err;SFX.oops();return}SFX.win();updChip();render()};$('rcb').onclick=go;$('rc').onkeydown=e=>{if(e.key==='Enter')go()}}
     $('priv').onclick=openPrivacy;$('x').onclick=closeModal;
   };
   modal.hidden=false;render();
@@ -1116,17 +1208,18 @@ async function openLb(){
 /* Privacy statement */
 function openPrivacy(){
   SFX.click();
+  const bak=PROG?`<h3>Progress backup and player code</h3><ul><li>Each player gets a player code. Their nickname, avatar color, stars and best times are saved online under that code, so they can continue on another device.</li><li>The code is not stored on our side, only a scrambled version of it, so we cannot look up or recover a lost code.</li><li>Anyone who knows a code can open that progress. Keep it private and share it only with family.</li><li>Back-up can be switched off per player in Players, which also deletes the online copy. \"Delete all my data\" below removes it too.</li></ul>`:'';
   const pub=API?`<h3>Public leaderboard</h3><ul><li>Your player name and star total are sent to this site's leaderboard and shown to everyone who visits, unless you switch it off in Players (or on the welcome screen).</li><li>We store only: player name, avatar color, star total and levels cleared, plus a random secret that lets only you update or remove your own entry.</li><li>Switching it off deletes your entry from the leaderboard.</li></ul>`:(cloud.db?`<h3>If you are signed in to Claude</h3><ul><li>A private copy is saved in this page's data space so your progress follows you between devices. Other players cannot read it.</li><li>The leaderboard is optional. If you switch it on, your nickname and star total are visible to everyone who can open this page.</li></ul>`:'');
   const owner=API?'<li>This site is hosted on Netlify, which keeps ordinary server logs (such as IP address) as any web host does.</li>':'<li>The person who published this page, and the administrators of their organization, may be able to see that you opened it and when.</li>';
   openModal(`<h2>Privacy</h2>
-  <h3>What the game keeps</h3><ul><li>Player names, avatar colors, stars and best times. Nothing else.</li><li>This is stored in your browser on this device (local storage). It does not need an account.</li></ul>${pub}
+  <h3>What the game keeps</h3><ul><li>Player names, avatar colors, stars and best times. Nothing else.</li><li>This is stored in your browser on this device (local storage). It does not need an account.</li>${PROG?'<li>A copy is also backed up online under your player code (see below).</li>':''}</ul>${bak}${pub}
   <h3>What the game does not do</h3><ul><li>No ads, no tracking cookies, no analytics and no selling or sharing of data.</li><li>It never asks for your real name, email, location, camera or microphone.</li><li>Pictures and sounds are generated on your device.</li></ul>
   <h3>Things to know</h3><ul><li>Fonts load from Google Fonts, so Google sees a standard font request from your browser.</li>${owner}<li>Please use a nickname, not a full name, especially for children.</li><li>Clearing your browser data removes your saved progress on this device.</li></ul>
   <div class="row"><button class="btn danger" id="wipe">Delete all my data</button><button class="btn primary" id="x">Close</button></div><p class="note" id="wmsg"></p>`,()=>{
     $('x').onclick=()=>{if(!P().named)askName();else closeModal()};
     $('wipe').onclick=async()=>{
       if($('wipe').dataset.sure!=='1'){$('wipe').dataset.sure='1';$('wipe').textContent='Tap again to confirm';return}
-      for(const id in store.players)apiRemove(id,store.players[id]);
+      for(const id in store.players){apiRemove(id,store.players[id]);progDelete(store.players[id])}
       try{localStorage.removeItem(KEY);localStorage.removeItem('picpuzzle-stars')}catch(e){}
       await wipeCloud();loadStore();store.seenDemo=true;persist();updChip();$('wmsg').textContent='Done. Your stars, names and any saved copy have been deleted. Press Close to start again.';$('wipe').hidden=true;
     };
@@ -1144,7 +1237,7 @@ function loadPhotos(){
 $('credbtn').onclick=openCredits;
 $('chip').onclick=openPlayers;$('how').onclick=openHow;$('lbbtn').onclick=openLb;$('privbtn').onclick=openPrivacy;
 window.onCloudReady=()=>{if(!P().named){const id=Object.keys(store.players).find(k=>store.players[k].named);if(id){delete store.players[store.active];store.active=id;modal.dataset.lock='';closeModal(true);persist();if(!store.seenDemo)setTimeout(openHow,250)}}updChip();if(!$('menu').hidden)renderMenu()};
-loadPhotos();renderMenu();initCloud();
+loadPhotos();renderMenu();initCloud();pullProgress();document.addEventListener('visibilitychange',()=>{if(!document.hidden)pullProgress()});
 if(!P().named)askName();else{if(!store.seenDemo)setTimeout(openHow,500);pushApi()}
 </script>
 
